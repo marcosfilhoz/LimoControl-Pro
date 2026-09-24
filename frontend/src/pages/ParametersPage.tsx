@@ -26,6 +26,16 @@ const moduleOptions = [
   { id: "users", label: "Users" },
 ];
 
+function formatUsDate(value: string | null) {
+  if (!value) return "—";
+  return new Intl.DateTimeFormat("en-US", {
+    month: "2-digit",
+    day: "2-digit",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(`${value.slice(0, 10)}T00:00:00Z`));
+}
+
 export function ParametersPage() {
   const { refreshSubscription, user } = useAuth();
   const isDev = user?.role === "dev";
@@ -167,7 +177,7 @@ export function ParametersPage() {
 
   async function recordPayment() {
     if (!newDueDate) {
-      setError("Informe o novo vencimento.");
+      setError("Enter the new due date.");
       return;
     }
     setPaymentSaving(true);
@@ -355,9 +365,9 @@ export function ParametersPage() {
 
       <div className="space-y-6 rounded-xl border border-slate-200 bg-white p-4">
         <div>
-          <div className="text-lg font-semibold text-slate-900">Cobrança do sistema</div>
+          <div className="text-lg font-semibold text-slate-900">System billing</div>
           <div className="mt-1 text-sm text-slate-600">
-            Configure os avisos e o bloqueio desta instalação. Usuários DEV nunca são bloqueados.
+            Configure payment notices and access control for this installation. DEV users are never blocked.
           </div>
         </div>
 
@@ -368,21 +378,23 @@ export function ParametersPage() {
             checked={billing.enabled}
             onChange={(e) => setBilling({ ...billing, enabled: e.target.checked })}
           />
-          Ativar controle de mensalidade
+          Enable monthly billing control
         </label>
 
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <label className="text-sm text-slate-700">
-            <span className="mb-1 block font-medium">Vencimento atual</span>
+            <span className="mb-1 block font-medium">Current due date (MM/DD/YYYY)</span>
             <input
               type="date"
+              lang="en-US"
               className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3"
               value={billing.dueDate || ""}
               onChange={(e) => setBilling({ ...billing, dueDate: e.target.value || null })}
             />
+            <span className="mt-1 block text-xs text-slate-500">{formatUsDate(billing.dueDate)}</span>
           </label>
           <label className="text-sm text-slate-700">
-            <span className="mb-1 block font-medium">Avisar antes (dias)</span>
+            <span className="mb-1 block font-medium">Warning period (days)</span>
             <input
               type="number"
               min={0}
@@ -393,7 +405,7 @@ export function ParametersPage() {
             />
           </label>
           <label className="text-sm text-slate-700">
-            <span className="mb-1 block font-medium">Tolerância (dias)</span>
+            <span className="mb-1 block font-medium">Grace period (days)</span>
             <input
               type="number"
               min={0}
@@ -404,7 +416,7 @@ export function ParametersPage() {
             />
           </label>
           <label className="text-sm text-slate-700">
-            <span className="mb-1 block font-medium">Valor mensal</span>
+            <span className="mb-1 block font-medium">Monthly amount</span>
             <input
               type="number"
               min={0}
@@ -419,33 +431,34 @@ export function ParametersPage() {
         </div>
 
         <label className="block text-sm text-slate-700">
-          <span className="mb-1 block font-medium">Mensagem de contato/suporte</span>
+          <span className="mb-1 block font-medium">Contact/support message</span>
           <textarea
             className="min-h-20 w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
-            placeholder="Ex.: Envie o comprovante para..."
+            placeholder="Example: Send the payment receipt to..."
             value={billing.supportMessage || ""}
             onChange={(e) => setBilling({ ...billing, supportMessage: e.target.value || null })}
           />
         </label>
 
         <Button onClick={saveBilling} disabled={billingSaving}>
-          {billingSaving ? "Salvando..." : "Salvar cobrança"}
+          {billingSaving ? "Saving..." : "Save billing settings"}
         </Button>
 
         <div className="border-t border-slate-200 pt-5">
-          <div className="text-base font-semibold text-slate-900">Confirmar pagamento</div>
+          <div className="text-base font-semibold text-slate-900">Confirm payment</div>
           <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <label className="text-sm text-slate-700">
-              <span className="mb-1 block font-medium">Pago em</span>
+              <span className="mb-1 block font-medium">Paid on (MM/DD/YYYY)</span>
               <input
                 type="date"
+                lang="en-US"
                 className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3"
                 value={paymentDate}
                 onChange={(e) => setPaymentDate(e.target.value)}
               />
             </label>
             <label className="text-sm text-slate-700">
-              <span className="mb-1 block font-medium">Valor pago</span>
+              <span className="mb-1 block font-medium">Amount paid</span>
               <input
                 type="number"
                 min={0}
@@ -456,16 +469,17 @@ export function ParametersPage() {
               />
             </label>
             <label className="text-sm text-slate-700">
-              <span className="mb-1 block font-medium">Novo vencimento</span>
+              <span className="mb-1 block font-medium">New due date (MM/DD/YYYY)</span>
               <input
                 type="date"
+                lang="en-US"
                 className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3"
                 value={newDueDate}
                 onChange={(e) => setNewDueDate(e.target.value)}
               />
             </label>
             <label className="text-sm text-slate-700">
-              <span className="mb-1 block font-medium">Observação</span>
+              <span className="mb-1 block font-medium">Notes</span>
               <input
                 className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3"
                 value={paymentNotes}
@@ -475,34 +489,34 @@ export function ParametersPage() {
           </div>
           <div className="mt-3">
             <Button onClick={recordPayment} disabled={paymentSaving || !paymentDate || !newDueDate}>
-              {paymentSaving ? "Registrando..." : "Confirmar pagamento"}
+              {paymentSaving ? "Recording..." : "Confirm payment"}
             </Button>
           </div>
         </div>
 
         <div className="border-t border-slate-200 pt-5">
-          <div className="text-base font-semibold text-slate-900">Histórico</div>
+          <div className="text-base font-semibold text-slate-900">Payment history</div>
           {payments.length ? (
             <div className="mt-3 overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <thead className="text-xs uppercase text-slate-500">
                   <tr>
-                    <th className="pb-2 pr-4">Pagamento</th>
-                    <th className="pb-2 pr-4">Valor</th>
-                    <th className="pb-2 pr-4">Vencimento anterior</th>
-                    <th className="pb-2 pr-4">Novo vencimento</th>
-                    <th className="pb-2">Observação</th>
+                    <th className="pb-2 pr-4">Payment date</th>
+                    <th className="pb-2 pr-4">Amount</th>
+                    <th className="pb-2 pr-4">Previous due date</th>
+                    <th className="pb-2 pr-4">New due date</th>
+                    <th className="pb-2">Notes</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {payments.map((payment) => (
                     <tr key={payment.id}>
-                      <td className="py-2 pr-4">{new Date(payment.paidAt).toLocaleDateString("pt-BR")}</td>
+                      <td className="py-2 pr-4">{formatUsDate(payment.paidAt)}</td>
                       <td className="py-2 pr-4">
                         {payment.amount == null ? "—" : payment.amount.toFixed(2)}
                       </td>
-                      <td className="py-2 pr-4">{payment.previousDueDate || "—"}</td>
-                      <td className="py-2 pr-4">{payment.newDueDate}</td>
+                      <td className="py-2 pr-4">{formatUsDate(payment.previousDueDate)}</td>
+                      <td className="py-2 pr-4">{formatUsDate(payment.newDueDate)}</td>
                       <td className="py-2">{payment.notes || "—"}</td>
                     </tr>
                   ))}
@@ -510,7 +524,7 @@ export function ParametersPage() {
               </table>
             </div>
           ) : (
-            <div className="mt-2 text-sm text-slate-500">Nenhum pagamento registrado.</div>
+            <div className="mt-2 text-sm text-slate-500">No payments recorded.</div>
           )}
         </div>
       </div>

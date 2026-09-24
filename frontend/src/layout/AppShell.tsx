@@ -25,6 +25,16 @@ const nav: NavItem[] = [
   { to: "/users", label: "Users", moduleId: "users", adminOnly: true },
 ];
 
+function formatUsDate(value: string | null) {
+  if (!value) return "";
+  return new Intl.DateTimeFormat("en-US", {
+    month: "2-digit",
+    day: "2-digit",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(`${value}T00:00:00Z`));
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const { logout, user, subscription } = useAuth();
@@ -196,8 +206,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               }`}
             >
               {subscription.state === "overdue_grace"
-                ? `Mensalidade vencida há ${subscription.daysOverdue} dia(s). O acesso será suspenso após a tolerância em ${subscription.graceUntil}.`
-                : `A mensalidade vence em ${subscription.dueDate} (${subscription.daysUntilDue} dia(s)).`}
+                ? `Payment is ${subscription.daysOverdue} day(s) overdue. Access will be suspended after the grace period on ${formatUsDate(subscription.graceUntil)}.`
+                : `Payment is due on ${formatUsDate(subscription.dueDate)} (${subscription.daysUntilDue} day(s) remaining).`}
               {subscription.supportMessage ? <span className="ml-1">{subscription.supportMessage}</span> : null}
             </div>
           ) : null}

@@ -8,7 +8,7 @@ export function RequireAuth({ children }: { children: React.ReactNode }) {
   const location = useLocation();
   if (!token) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
   if (subscriptionLoading) {
-    return <div className="grid min-h-screen place-items-center text-sm text-slate-600">Verificando acesso...</div>;
+    return <div className="grid min-h-screen place-items-center text-sm text-slate-600">Checking access...</div>;
   }
   if (user?.role !== "dev" && subscription?.blocked) return <SubscriptionBlockedPage />;
   return <>{children}</>;
