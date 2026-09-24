@@ -4,6 +4,39 @@ const API_URL: string = import.meta.env.VITE_API_URL || "";
 
 export type ApiError = { error: string } | { error: unknown };
 
+export type SubscriptionState = "active" | "due_soon" | "overdue_grace" | "blocked";
+
+export type SubscriptionSettings = {
+  id: string;
+  enabled: boolean;
+  dueDate: string | null;
+  warningDays: number;
+  graceDays: number;
+  monthlyAmount: number | null;
+  supportMessage: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type SubscriptionStatus = SubscriptionSettings & {
+  state: SubscriptionState;
+  blocked: boolean;
+  daysUntilDue: number | null;
+  daysOverdue: number;
+  graceUntil: string | null;
+};
+
+export type SubscriptionPayment = {
+  id: string;
+  paidAt: string;
+  amount: number | null;
+  previousDueDate: string | null;
+  newDueDate: string;
+  notes: string | null;
+  recordedByUserId: string;
+  createdAt: string;
+};
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!API_URL) {
     throw {
@@ -45,6 +78,16 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const isJson = (res.headers.get("content-type") || "").includes("application/json");
   const body = isJson ? await res.json() : await res.text();
   if (!res.ok) {
+    if (
+      res.status === 402 &&
+      typeof window !== "undefined" &&
+      typeof body === "object" &&
+      body &&
+      "code" in body &&
+      body.code === "SUBSCRIPTION_BLOCKED"
+    ) {
+      window.dispatchEvent(new CustomEvent("limocontrol:subscription-blocked"));
+    }
     throw { status: res.status, body };
   }
   return body as T;
@@ -56,6 +99,28 @@ export const api = {
       "/auth/login",
       { method: "POST", body: JSON.stringify({ email, password }) },
     ),
+
+  subscriptionStatus: () => request<SubscriptionStatus>("/billing/status"),
+  subscriptionConfig: () => request<SubscriptionSettings>("/billing/config"),
+  subscriptionUpdate: (data: Partial<Pick<
+    SubscriptionSettings,
+    "enabled" | "dueDate" | "warningDays" | "graceDays" | "monthlyAmount" | "supportMessage"
+  >>) =>
+    request<SubscriptionSettings>("/billing/config", {
+      method: "PUT",
+      body: JSON.stringify(data),
+    }),
+  subscriptionPayments: () => request<SubscriptionPayment[]>("/billing/payments"),
+  subscriptionRecordPayment: (data: {
+    paidAt: string;
+    amount?: number | null;
+    newDueDate: string;
+    notes?: string | null;
+  }) =>
+    request<{ settings: SubscriptionSettings; payment: SubscriptionPayment }>("/billing/payments", {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
 
   dashboard: () =>
     request<{ totalTrips: number; totalRevenue: number; totalMiles: number; avgDurationMinutes: number }>(

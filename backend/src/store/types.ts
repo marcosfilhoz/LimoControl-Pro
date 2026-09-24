@@ -62,6 +62,39 @@ export interface AppSettings {
   updatedAt: string;
 }
 
+export type SubscriptionState = "active" | "due_soon" | "overdue_grace" | "blocked";
+
+export interface SubscriptionSettings {
+  id: string;
+  enabled: boolean;
+  dueDate: string | null;
+  warningDays: number;
+  graceDays: number;
+  monthlyAmount: number | null;
+  supportMessage: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SubscriptionStatus extends SubscriptionSettings {
+  state: SubscriptionState;
+  blocked: boolean;
+  daysUntilDue: number | null;
+  daysOverdue: number;
+  graceUntil: string | null;
+}
+
+export interface SubscriptionPayment {
+  id: string;
+  paidAt: string;
+  amount: number | null;
+  previousDueDate: string | null;
+  newDueDate: string;
+  notes: string | null;
+  recordedByUserId: string;
+  createdAt: string;
+}
+
 export type TripStatus = "pending" | "in_progress" | "on_stop" | "completed";
 
 export interface Trip {

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useAuth } from "../auth/AuthContext";
 import { Button } from "../components/Button";
-import { api } from "../lib/api";
+import { api, SubscriptionPayment, SubscriptionSettings } from "../lib/api";
 
 type SettingsState = {
   ownerCompanyId?: string | null;
@@ -27,7 +27,7 @@ const moduleOptions = [
 ];
 
 export function ParametersPage() {
-  const { user } = useAuth();
+  const { refreshSubscription, user } = useAuth();
   const isDev = user?.role === "dev";
 
   const [companies, setCompanies] = useState<Array<{ id: string; name: string }>>([]);
@@ -36,13 +36,26 @@ export function ParametersPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [billing, setBilling] = useState<SubscriptionSettings | null>(null);
+  const [payments, setPayments] = useState<SubscriptionPayment[]>([]);
+  const [billingSaving, setBillingSaving] = useState(false);
+  const [paymentSaving, setPaymentSaving] = useState(false);
+  const [paymentDate, setPaymentDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [paymentAmount, setPaymentAmount] = useState("");
+  const [newDueDate, setNewDueDate] = useState("");
+  const [paymentNotes, setPaymentNotes] = useState("");
 
   useEffect(() => {
     if (!isDev) return;
     let alive = true;
     setLoading(true);
-    Promise.all([api.settingsGet(), api.companiesList()])
-      .then(([s, c]) => {
+    Promise.all([
+      api.settingsGet(),
+      api.companiesList(),
+      api.subscriptionConfig(),
+      api.subscriptionPayments(),
+    ])
+      .then(([s, c, billingConfig, billingPayments]) => {
         if (!alive) return;
         setSettings({
           ownerCompanyId: s.ownerCompanyId ?? null,
@@ -55,6 +68,10 @@ export function ParametersPage() {
           pdfPhone: s.pdfPhone ?? null,
         });
         setCompanies(c.map((item) => ({ id: item.id, name: item.name })));
+        setBilling(billingConfig);
+        setPayments(billingPayments);
+        setPaymentAmount(billingConfig.monthlyAmount == null ? "" : String(billingConfig.monthlyAmount));
+        setNewDueDate(billingConfig.dueDate || "");
       })
       .catch(() => {
         if (alive) setError("Could not load settings.");
@@ -124,6 +141,57 @@ export function ParametersPage() {
     }
   }
 
+  async function saveBilling() {
+    if (!billing) return;
+    setBillingSaving(true);
+    setError(null);
+    setSaved(false);
+    try {
+      const updated = await api.subscriptionUpdate({
+        enabled: billing.enabled,
+        dueDate: billing.dueDate,
+        warningDays: billing.warningDays,
+        graceDays: billing.graceDays,
+        monthlyAmount: billing.monthlyAmount,
+        supportMessage: billing.supportMessage,
+      });
+      setBilling(updated);
+      await refreshSubscription();
+      setSaved(true);
+    } catch {
+      setError("Could not save billing settings.");
+    } finally {
+      setBillingSaving(false);
+    }
+  }
+
+  async function recordPayment() {
+    if (!newDueDate) {
+      setError("Informe o novo vencimento.");
+      return;
+    }
+    setPaymentSaving(true);
+    setError(null);
+    setSaved(false);
+    try {
+      const result = await api.subscriptionRecordPayment({
+        paidAt: new Date(`${paymentDate}T12:00:00`).toISOString(),
+        amount: paymentAmount === "" ? null : Number(paymentAmount),
+        newDueDate,
+        notes: paymentNotes.trim() || null,
+      });
+      setBilling(result.settings);
+      setPayments(await api.subscriptionPayments());
+      setPaymentNotes("");
+      await refreshSubscription();
+      setSaved(true);
+    } catch {
+      setError("Could not record payment.");
+    } finally {
+      setPaymentSaving(false);
+    }
+  }
+
   if (!isDev) {
     return (
       <div className="rounded-xl border border-slate-200 bg-white p-4">
@@ -133,7 +201,7 @@ export function ParametersPage() {
     );
   }
 
-  if (loading || !settings) {
+  if (loading || !settings || !billing) {
     return <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">Loading...</div>;
   }
 
@@ -282,6 +350,168 @@ export function ParametersPage() {
           <Button onClick={save} disabled={saving}>
             {saving ? "Saving..." : "Save settings"}
           </Button>
+        </div>
+      </div>
+
+      <div className="space-y-6 rounded-xl border border-slate-200 bg-white p-4">
+        <div>
+          <div className="text-lg font-semibold text-slate-900">Cobrança do sistema</div>
+          <div className="mt-1 text-sm text-slate-600">
+            Configure os avisos e o bloqueio desta instalação. Usuários DEV nunca são bloqueados.
+          </div>
+        </div>
+
+        <label className="flex items-center gap-2 text-sm text-slate-700">
+          <input
+            type="checkbox"
+            className="h-4 w-4 rounded border-slate-300 text-slate-900 focus:ring-slate-300"
+            checked={billing.enabled}
+            onChange={(e) => setBilling({ ...billing, enabled: e.target.checked })}
+          />
+          Ativar controle de mensalidade
+        </label>
+
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <label className="text-sm text-slate-700">
+            <span className="mb-1 block font-medium">Vencimento atual</span>
+            <input
+              type="date"
+              className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3"
+              value={billing.dueDate || ""}
+              onChange={(e) => setBilling({ ...billing, dueDate: e.target.value || null })}
+            />
+          </label>
+          <label className="text-sm text-slate-700">
+            <span className="mb-1 block font-medium">Avisar antes (dias)</span>
+            <input
+              type="number"
+              min={0}
+              max={365}
+              className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3"
+              value={billing.warningDays}
+              onChange={(e) => setBilling({ ...billing, warningDays: Number(e.target.value) })}
+            />
+          </label>
+          <label className="text-sm text-slate-700">
+            <span className="mb-1 block font-medium">Tolerância (dias)</span>
+            <input
+              type="number"
+              min={0}
+              max={365}
+              className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3"
+              value={billing.graceDays}
+              onChange={(e) => setBilling({ ...billing, graceDays: Number(e.target.value) })}
+            />
+          </label>
+          <label className="text-sm text-slate-700">
+            <span className="mb-1 block font-medium">Valor mensal</span>
+            <input
+              type="number"
+              min={0}
+              step="0.01"
+              className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3"
+              value={billing.monthlyAmount ?? ""}
+              onChange={(e) =>
+                setBilling({ ...billing, monthlyAmount: e.target.value === "" ? null : Number(e.target.value) })
+              }
+            />
+          </label>
+        </div>
+
+        <label className="block text-sm text-slate-700">
+          <span className="mb-1 block font-medium">Mensagem de contato/suporte</span>
+          <textarea
+            className="min-h-20 w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
+            placeholder="Ex.: Envie o comprovante para..."
+            value={billing.supportMessage || ""}
+            onChange={(e) => setBilling({ ...billing, supportMessage: e.target.value || null })}
+          />
+        </label>
+
+        <Button onClick={saveBilling} disabled={billingSaving}>
+          {billingSaving ? "Salvando..." : "Salvar cobrança"}
+        </Button>
+
+        <div className="border-t border-slate-200 pt-5">
+          <div className="text-base font-semibold text-slate-900">Confirmar pagamento</div>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <label className="text-sm text-slate-700">
+              <span className="mb-1 block font-medium">Pago em</span>
+              <input
+                type="date"
+                className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3"
+                value={paymentDate}
+                onChange={(e) => setPaymentDate(e.target.value)}
+              />
+            </label>
+            <label className="text-sm text-slate-700">
+              <span className="mb-1 block font-medium">Valor pago</span>
+              <input
+                type="number"
+                min={0}
+                step="0.01"
+                className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3"
+                value={paymentAmount}
+                onChange={(e) => setPaymentAmount(e.target.value)}
+              />
+            </label>
+            <label className="text-sm text-slate-700">
+              <span className="mb-1 block font-medium">Novo vencimento</span>
+              <input
+                type="date"
+                className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3"
+                value={newDueDate}
+                onChange={(e) => setNewDueDate(e.target.value)}
+              />
+            </label>
+            <label className="text-sm text-slate-700">
+              <span className="mb-1 block font-medium">Observação</span>
+              <input
+                className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3"
+                value={paymentNotes}
+                onChange={(e) => setPaymentNotes(e.target.value)}
+              />
+            </label>
+          </div>
+          <div className="mt-3">
+            <Button onClick={recordPayment} disabled={paymentSaving || !paymentDate || !newDueDate}>
+              {paymentSaving ? "Registrando..." : "Confirmar pagamento"}
+            </Button>
+          </div>
+        </div>
+
+        <div className="border-t border-slate-200 pt-5">
+          <div className="text-base font-semibold text-slate-900">Histórico</div>
+          {payments.length ? (
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="text-xs uppercase text-slate-500">
+                  <tr>
+                    <th className="pb-2 pr-4">Pagamento</th>
+                    <th className="pb-2 pr-4">Valor</th>
+                    <th className="pb-2 pr-4">Vencimento anterior</th>
+                    <th className="pb-2 pr-4">Novo vencimento</th>
+                    <th className="pb-2">Observação</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {payments.map((payment) => (
+                    <tr key={payment.id}>
+                      <td className="py-2 pr-4">{new Date(payment.paidAt).toLocaleDateString("pt-BR")}</td>
+                      <td className="py-2 pr-4">
+                        {payment.amount == null ? "—" : payment.amount.toFixed(2)}
+                      </td>
+                      <td className="py-2 pr-4">{payment.previousDueDate || "—"}</td>
+                      <td className="py-2 pr-4">{payment.newDueDate}</td>
+                      <td className="py-2">{payment.notes || "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="mt-2 text-sm text-slate-500">Nenhum pagamento registrado.</div>
+          )}
         </div>
       </div>
     </div>

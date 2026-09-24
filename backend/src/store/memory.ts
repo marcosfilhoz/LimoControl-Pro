@@ -1,5 +1,15 @@
 import bcrypt from "bcryptjs";
-import { AppSettings, Client, Company, Driver, Trip, User, Vehicle } from "./types";
+import {
+  AppSettings,
+  Client,
+  Company,
+  Driver,
+  SubscriptionPayment,
+  SubscriptionSettings,
+  Trip,
+  User,
+  Vehicle,
+} from "./types";
 
 const now = () => new Date().toISOString();
 
@@ -73,6 +83,20 @@ export const settings: AppSettings = {
   createdAt: now(),
   updatedAt: now(),
 };
+
+export const subscriptionSettings: SubscriptionSettings = {
+  id: "main",
+  enabled: false,
+  dueDate: null,
+  warningDays: 5,
+  graceDays: 3,
+  monthlyAmount: null,
+  supportMessage: null,
+  createdAt: now(),
+  updatedAt: now(),
+};
+
+export const subscriptionPayments: SubscriptionPayment[] = [];
 
 export function generateId(prefix: string) {
   return `${prefix}_${Math.random().toString(36).slice(2, 8)}${Date.now().toString(36)}`;

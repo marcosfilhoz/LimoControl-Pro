@@ -2,6 +2,7 @@ import cors from "cors";
 import express from "express";
 import helmet from "helmet";
 import authRouter from "./routes/auth";
+import billingRouter from "./routes/billing";
 import clientsRouter from "./routes/clients";
 import companiesRouter from "./routes/companies";
 import dashboardRouter from "./routes/dashboard";
@@ -10,7 +11,7 @@ import settingsRouter from "./routes/settings";
 import tripsRouter from "./routes/trips";
 import usersRouter from "./routes/users";
 import vehiclesRouter from "./routes/vehicles";
-import { requireAuth } from "./middleware/auth";
+import { requireActiveSubscription, requireAuth } from "./middleware/auth";
 import { env } from "./config/env";
 
 export function createApp() {
@@ -50,6 +51,8 @@ export function createApp() {
 
   // everything below requires authentication
   app.use(requireAuth);
+  app.use(requireActiveSubscription);
+  app.use("/billing", billingRouter);
   app.use("/users", usersRouter);
   app.use("/drivers", driversRouter);
   app.use("/clients", clientsRouter);

@@ -27,7 +27,7 @@ const nav: NavItem[] = [
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false);
-  const { logout, user } = useAuth();
+  const { logout, user, subscription } = useAuth();
   const navigate = useNavigate();
   const isAdmin = user?.role === "admin";
   const isAdminOrDev = isAdmin || user?.role === "dev";
@@ -185,7 +185,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         ) : null}
 
-        <main className="min-w-0">{children}</main>
+        <main className="min-w-0">
+          {subscription?.enabled &&
+          (subscription.state === "due_soon" || subscription.state === "overdue_grace") ? (
+            <div
+              className={`mb-4 rounded-xl border p-3 text-sm ${
+                subscription.state === "overdue_grace"
+                  ? "border-red-200 bg-red-50 text-red-800"
+                  : "border-amber-200 bg-amber-50 text-amber-800"
+              }`}
+            >
+              {subscription.state === "overdue_grace"
+                ? `Mensalidade vencida há ${subscription.daysOverdue} dia(s). O acesso será suspenso após a tolerância em ${subscription.graceUntil}.`
+                : `A mensalidade vence em ${subscription.dueDate} (${subscription.daysUntilDue} dia(s)).`}
+              {subscription.supportMessage ? <span className="ml-1">{subscription.supportMessage}</span> : null}
+            </div>
+          ) : null}
+          {children}
+        </main>
       </div>
     </div>
   );

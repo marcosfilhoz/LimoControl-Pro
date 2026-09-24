@@ -9,8 +9,22 @@ import {
   users as memUsers,
   vehicles as memVehicles,
   settings as memSettings,
+  subscriptionPayments as memSubscriptionPayments,
+  subscriptionSettings as memSubscriptionSettings,
 } from "./memory";
-import type { AppSettings, Client, Company, Driver, Role, Trip, TripStatus, User, Vehicle } from "./types";
+import type {
+  AppSettings,
+  Client,
+  Company,
+  Driver,
+  Role,
+  SubscriptionPayment,
+  SubscriptionSettings,
+  Trip,
+  TripStatus,
+  User,
+  Vehicle,
+} from "./types";
 
 function nowIso() {
   return new Date().toISOString();
@@ -26,6 +40,12 @@ function toNum(v: any) {
   if (typeof v === "number") return v;
   if (typeof v === "string") return Number(v);
   return Number(v);
+}
+
+function toDateOnly(v: any): string | null {
+  if (!v) return null;
+  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  return String(v).slice(0, 10);
 }
 
 const defaultModules = ["dashboard", "trips", "drivers", "clients", "companies", "users", "driver-trips", "driver-payouts-dashboard", "driver-closing-report", "home"];
@@ -48,6 +68,33 @@ function toSettings(row: any): AppSettings {
 
 function safeUser(u: User) {
   return { id: u.id, name: u.name, email: u.email, role: u.role, driverId: u.driverId, createdAt: u.createdAt };
+}
+
+function toSubscriptionSettings(row: any): SubscriptionSettings {
+  return {
+    id: row.id,
+    enabled: !!row.enabled,
+    dueDate: toDateOnly(row.due_date),
+    warningDays: Number(row.warning_days),
+    graceDays: Number(row.grace_days),
+    monthlyAmount: row.monthly_amount == null ? null : toNum(row.monthly_amount),
+    supportMessage: row.support_message ?? null,
+    createdAt: toIso(row.created_at),
+    updatedAt: toIso(row.updated_at),
+  };
+}
+
+function toSubscriptionPayment(row: any): SubscriptionPayment {
+  return {
+    id: row.id,
+    paidAt: toIso(row.paid_at),
+    amount: row.amount == null ? null : toNum(row.amount),
+    previousDueDate: toDateOnly(row.previous_due_date),
+    newDueDate: toDateOnly(row.new_due_date) || "",
+    notes: row.notes ?? null,
+    recordedByUserId: row.recorded_by_user_id,
+    createdAt: toIso(row.created_at),
+  };
 }
 
 export type TripCreateInput = Omit<Trip, "id" | "createdAt" | "createdByUserId" | "received"> & { received?: boolean };
@@ -822,7 +869,6 @@ export const store = {
         cnf: r.cnf ?? undefined,
         flightNumber: r.flight_number ?? undefined,
         flightDetails: r.flight_details ?? undefined,
-        flightDetails: r.flight_details ?? undefined,
         meetGreet: typeof r.meet_greet === "string" && r.meet_greet.trim() ? r.meet_greet : undefined,
         clientPhone: typeof r.client_phone === "string" && r.client_phone.trim() ? r.client_phone : undefined,
         startAt: toIso(r.start_at),
@@ -1296,6 +1342,135 @@ export const store = {
         totalMiles: toNum(r.total_miles || 0),
         avgDurationMinutes: Number(toNum(r.avg_duration || 0).toFixed(2)),
       };
+    },
+  },
+
+  subscription: {
+    async get(): Promise<SubscriptionSettings> {
+      if (!pool) return memSubscriptionSettings;
+      const res = await pool.query(
+        `select id, enabled, due_date, warning_days, grace_days, monthly_amount, support_message, created_at, updated_at
+         from subscription_settings where id='main' limit 1`,
+      );
+      if (res.rowCount) return toSubscriptionSettings(res.rows[0]);
+      const inserted = await pool.query(
+        `insert into subscription_settings (id)
+         values ('main')
+         returning id, enabled, due_date, warning_days, grace_days, monthly_amount, support_message, created_at, updated_at`,
+      );
+      return toSubscriptionSettings(inserted.rows[0]);
+    },
+
+    async update(input: {
+      enabled?: boolean;
+      dueDate?: string | null;
+      warningDays?: number;
+      graceDays?: number;
+      monthlyAmount?: number | null;
+      supportMessage?: string | null;
+    }): Promise<SubscriptionSettings> {
+      if (!pool) {
+        if (input.enabled !== undefined) memSubscriptionSettings.enabled = input.enabled;
+        if (input.dueDate !== undefined) memSubscriptionSettings.dueDate = input.dueDate;
+        if (input.warningDays !== undefined) memSubscriptionSettings.warningDays = input.warningDays;
+        if (input.graceDays !== undefined) memSubscriptionSettings.graceDays = input.graceDays;
+        if (input.monthlyAmount !== undefined) memSubscriptionSettings.monthlyAmount = input.monthlyAmount;
+        if (input.supportMessage !== undefined) memSubscriptionSettings.supportMessage = input.supportMessage;
+        memSubscriptionSettings.updatedAt = nowIso();
+        return memSubscriptionSettings;
+      }
+
+      const current = await this.get();
+      const res = await pool.query(
+        `update subscription_settings
+         set enabled=$1, due_date=$2, warning_days=$3, grace_days=$4,
+             monthly_amount=$5, support_message=$6, updated_at=now()
+         where id='main'
+         returning id, enabled, due_date, warning_days, grace_days, monthly_amount, support_message, created_at, updated_at`,
+        [
+          input.enabled ?? current.enabled,
+          input.dueDate !== undefined ? input.dueDate : current.dueDate,
+          input.warningDays ?? current.warningDays,
+          input.graceDays ?? current.graceDays,
+          input.monthlyAmount !== undefined ? input.monthlyAmount : current.monthlyAmount,
+          input.supportMessage !== undefined ? input.supportMessage : current.supportMessage,
+        ],
+      );
+      return toSubscriptionSettings(res.rows[0]);
+    },
+
+    async listPayments(): Promise<SubscriptionPayment[]> {
+      if (!pool) return [...memSubscriptionPayments].sort((a, b) => b.paidAt.localeCompare(a.paidAt));
+      const res = await pool.query(
+        `select id, paid_at, amount, previous_due_date, new_due_date, notes, recorded_by_user_id, created_at
+         from subscription_payments order by paid_at desc, created_at desc`,
+      );
+      return res.rows.map(toSubscriptionPayment);
+    },
+
+    async recordPayment(input: {
+      paidAt: string;
+      amount?: number | null;
+      newDueDate: string;
+      notes?: string | null;
+      recordedByUserId: string;
+    }): Promise<{ settings: SubscriptionSettings; payment: SubscriptionPayment }> {
+      const current = await this.get();
+      const id = generateId("sp");
+      if (!pool) {
+        const payment: SubscriptionPayment = {
+          id,
+          paidAt: input.paidAt,
+          amount: input.amount ?? null,
+          previousDueDate: current.dueDate,
+          newDueDate: input.newDueDate,
+          notes: input.notes ?? null,
+          recordedByUserId: input.recordedByUserId,
+          createdAt: nowIso(),
+        };
+        memSubscriptionPayments.push(payment);
+        memSubscriptionSettings.dueDate = input.newDueDate;
+        memSubscriptionSettings.enabled = true;
+        memSubscriptionSettings.updatedAt = nowIso();
+        return { settings: memSubscriptionSettings, payment };
+      }
+
+      const client = await pool.connect();
+      try {
+        await client.query("begin");
+        const paymentRes = await client.query(
+          `insert into subscription_payments
+             (id, paid_at, amount, previous_due_date, new_due_date, notes, recorded_by_user_id)
+           values ($1,$2,$3,$4,$5,$6,$7)
+           returning id, paid_at, amount, previous_due_date, new_due_date, notes, recorded_by_user_id, created_at`,
+          [
+            id,
+            input.paidAt,
+            input.amount ?? null,
+            current.dueDate,
+            input.newDueDate,
+            input.notes ?? null,
+            input.recordedByUserId,
+          ],
+        );
+        const settingsRes = await client.query(
+          `update subscription_settings
+           set due_date=$1, enabled=true, updated_at=now()
+           where id='main'
+           returning id, enabled, due_date, warning_days, grace_days, monthly_amount, support_message, created_at, updated_at`,
+          [input.newDueDate],
+        );
+        await client.query("commit");
+        return {
+          settings: toSubscriptionSettings(settingsRes.rows[0]),
+          payment: toSubscriptionPayment(paymentRes.rows[0]),
+        };
+      } catch (err) {
+        await client.query("rollback");
+        throw err;
+      } finally {
+        client.release();
+      }
     },
   },
 

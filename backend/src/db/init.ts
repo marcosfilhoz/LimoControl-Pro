@@ -100,6 +100,39 @@ export async function initDbIfNeeded() {
   `);
 
   await exec(`
+    create table if not exists subscription_settings (
+      id text primary key,
+      enabled boolean not null default false,
+      due_date date,
+      warning_days integer not null default 5 check (warning_days >= 0),
+      grace_days integer not null default 3 check (grace_days >= 0),
+      monthly_amount numeric(12,2),
+      support_message text,
+      created_at timestamptz not null default now(),
+      updated_at timestamptz not null default now()
+    );
+  `);
+
+  await exec(`
+    insert into subscription_settings (id)
+    values ('main')
+    on conflict (id) do nothing;
+  `);
+
+  await exec(`
+    create table if not exists subscription_payments (
+      id text primary key,
+      paid_at timestamptz not null,
+      amount numeric(12,2),
+      previous_due_date date,
+      new_due_date date not null,
+      notes text,
+      recorded_by_user_id text not null references users(id) on delete restrict,
+      created_at timestamptz not null default now()
+    );
+  `);
+
+  await exec(`
     do $$
     begin
       if exists (select 1 from information_schema.columns where table_name='app_settings' and column_name='pdf_company') then
