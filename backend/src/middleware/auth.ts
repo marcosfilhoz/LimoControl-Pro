@@ -14,16 +14,27 @@ export function requireAuth(req: AuthedRequest, res: Response, next: NextFunctio
   if (scheme !== "Bearer" || !token) {
     return res.status(401).json({ error: "Missing Bearer token" });
   }
+  let payload: { sub?: string };
   try {
-    const payload = jwt.verify(token, env.jwtSecret) as { sub?: string; role?: string };
+    payload = jwt.verify(token, env.jwtSecret) as { sub?: string };
     if (!payload?.sub) {
       return res.status(401).json({ error: "Invalid token" });
     }
-    req.auth = { userId: payload.sub, role: payload.role || "user" };
-    return next();
   } catch {
     return res.status(401).json({ error: "Invalid token" });
   }
+
+  return store.users
+    .findById(payload.sub)
+    .then((user) => {
+      if (!user) return res.status(401).json({ error: "User not found" });
+      req.auth = { userId: user.id, role: user.role };
+      return next();
+    })
+    .catch((err) => {
+      console.error("User authentication lookup failed:", err);
+      return res.status(500).json({ error: "Internal server error" });
+    });
 }
 
 export function requireRole(role: string | string[]) {

@@ -1,7 +1,9 @@
 import bcrypt from "bcryptjs";
+import jwt from "jsonwebtoken";
 import request from "supertest";
 import { addDays, calculateSubscriptionStatus } from "../src/billing/subscription";
 import { createApp } from "../src/app";
+import { env } from "../src/config/env";
 import {
   subscriptionPayments,
   subscriptionSettings,
@@ -98,6 +100,23 @@ describe("billing routes and access enforcement", () => {
     expect(dashboard.body.code).toBe("SUBSCRIPTION_BLOCKED");
     expect(status.status).toBe(200);
     expect(status.body.blocked).toBe(true);
+  });
+
+  it("uses the current database role instead of a stale DEV role from the token", async () => {
+    Object.assign(subscriptionSettings, {
+      enabled: true,
+      dueDate: addDays(new Date().toISOString().slice(0, 10), -10),
+      graceDays: 3,
+    });
+    const staleDevToken = jwt.sign({ sub: "u_admin", role: "dev" }, env.jwtSecret, { expiresIn: "8h" });
+
+    const response = await request(app)
+      .post("/drivers")
+      .set("Authorization", `Bearer ${staleDevToken}`)
+      .send({ name: "Blocked write" });
+
+    expect(response.status).toBe(402);
+    expect(response.body.code).toBe("SUBSCRIPTION_BLOCKED");
   });
 
   it("never blocks DEV and restricts payment confirmation to DEV", async () => {
