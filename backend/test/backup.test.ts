@@ -1,4 +1,4 @@
-import { parseBackupText, serializeBackup, BackupFile } from "../src/backup/format";
+import { parseBackupSection, parseBackupText, serializeBackup, BackupFile } from "../src/backup/format";
 
 function sample(): BackupFile {
   return {
@@ -58,6 +58,11 @@ describe("backup text", () => {
 
   test("rejects an empty file", () => {
     expect(() => parseBackupText("   ")).toThrow(/vazio/);
+  });
+
+  test("parses one import section", () => {
+    const rows = parseBackupSection("companies", [{ id: "co_1", name: "Parceira", active: true }]);
+    expect(rows).toHaveLength(1);
   });
 
   test("rejects duplicate ids", () => {

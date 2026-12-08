@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import { BackupError } from "../backup/format";
-import { exportBackupText, importBackupText } from "../backup/dataTransfer";
+import { exportBackupText, importBackupSection } from "../backup/dataTransfer";
 import { requireRole } from "../middleware/auth";
 import { store } from "../store/store";
 
@@ -59,8 +59,10 @@ router.get("/export", (req, res) => {
 router.post("/import", (req, res) => {
   requireRole("dev")(req, res, () => {
     (async () => {
-      const text = typeof req.body?.text === "string" ? req.body.text : "";
-      const imported = await importBackupText(text);
+      const section = typeof req.body?.section === "string" ? req.body.section : "";
+      const records = Array.isArray(req.body?.records) ? req.body.records : null;
+      if (!records) return res.status(400).json({ error: "Envie a seção e os registros para importar." });
+      const imported = await importBackupSection(section, records);
       return res.json({ imported });
     })().catch((err) => {
       if (err instanceof BackupError) return res.status(err.status).json({ error: err.message });

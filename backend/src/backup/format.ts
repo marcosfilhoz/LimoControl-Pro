@@ -147,6 +147,45 @@ export class BackupError extends Error {
   }
 }
 
+const sectionSchemas = {
+  companies: z.array(companySchema),
+  drivers: z.array(driverSchema),
+  vehicles: z.array(vehicleSchema),
+  clients: z.array(clientSchema),
+  users: z.array(userSchema),
+  settings: z.array(settingsSchema).max(1),
+  subscription: z.array(subscriptionSchema).max(1),
+  subscriptionPayments: z.array(paymentSchema),
+  trips: z.array(tripSchema),
+} as const;
+
+export type ImportSection = keyof typeof sectionSchemas;
+
+export function parseBackupSection(section: string, records: unknown[]) {
+  if (!(section in sectionSchemas)) throw new BackupError("Seção de importação inválida.");
+  const schema = sectionSchemas[section as ImportSection];
+  const parsed = schema.safeParse(records);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    const path = issue?.path?.length ? issue.path.join(".") : section;
+    throw new BackupError(`Arquivo inválido em ${section}.${path}: ${issue?.message || "dados incorretos"}.`);
+  }
+  const seen = new Set<string>();
+  const emails = new Set<string>();
+  for (const row of parsed.data as Array<{ id?: string; email?: string }>) {
+    if (row.id) {
+      if (seen.has(row.id)) throw new BackupError(`Id duplicado em ${section}: ${row.id}`);
+      seen.add(row.id);
+    }
+    if (row.email) {
+      const email = row.email.toLowerCase();
+      if (emails.has(email)) throw new BackupError(`E-mail duplicado no arquivo: ${row.email}`);
+      emails.add(email);
+    }
+  }
+  return parsed.data;
+}
+
 export function serializeBackup(data: BackupFile): string {
   return `${BACKUP_HEADER}\n${JSON.stringify(data, null, 2)}\n`;
 }

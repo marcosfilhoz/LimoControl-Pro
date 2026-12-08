@@ -207,18 +207,11 @@ export const api = {
       body: JSON.stringify(data),
     }),
   settingsExport: () => request<string>("/settings/export", undefined, 120000),
-  settingsImport: (text: string) =>
-    request<{
-      imported: {
-        companies: number;
-        drivers: number;
-        clients: number;
-        vehicles: number;
-        users: number;
-        trips: number;
-        subscriptionPayments: number;
-      };
-    }>("/settings/import", { method: "POST", body: JSON.stringify({ text }) }, 120000),
+  settingsImportSection: (section: string, records: unknown[]) =>
+    request<{ imported: number }>("/settings/import", {
+      method: "POST",
+      body: JSON.stringify({ section, records }),
+    }, 120000),
 
   tripsList: () =>
     request<

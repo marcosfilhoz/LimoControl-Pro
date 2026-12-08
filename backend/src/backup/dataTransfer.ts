@@ -12,7 +12,7 @@ import {
   vehicles as memVehicles,
 } from "../store/memory";
 import { store } from "../store/store";
-import { BackupError, BackupFile, parseBackupText, serializeBackup } from "./format";
+import { BackupError, BackupFile, ImportSection, parseBackupSection, parseBackupText, serializeBackup } from "./format";
 
 export type ImportCounts = {
   companies: number;
@@ -258,6 +258,144 @@ async function importDatabase(data: BackupFile): Promise<ImportCounts> {
     throw err;
   } finally {
     client.release();
+  }
+}
+
+export async function importBackupSection(section: string, records: unknown[]): Promise<number> {
+  const rows = parseBackupSection(section, records);
+  if (pool) return writeSection(section as ImportSection, rows as never[]);
+  writeSectionMemory(section as ImportSection, rows as never[]);
+  return rows.length;
+}
+
+async function writeSection(section: ImportSection, rows: never[]): Promise<number> {
+  const client = await pool!.connect();
+  try {
+    await client.query("begin");
+    if (section === "companies") for (const row of rows as BackupFile["companies"]) await upsertCompany(client, row);
+    if (section === "drivers") for (const row of rows as BackupFile["drivers"]) await upsertDriver(client, row);
+    if (section === "vehicles") for (const row of rows as BackupFile["vehicles"]) await upsertVehicle(client, row);
+    if (section === "clients") for (const row of rows as BackupFile["clients"]) await upsertClient(client, row);
+    if (section === "users") for (const row of rows as BackupFile["users"]) await upsertUser(client, row);
+    if (section === "settings") for (const row of rows as BackupFile["settings"][]) await upsertSettings(client, row);
+    if (section === "subscription") for (const row of rows as BackupFile["subscription"][]) await upsertSubscription(client, row);
+    if (section === "subscriptionPayments") for (const row of rows as BackupFile["subscriptionPayments"]) await upsertPayment(client, row);
+    if (section === "trips") for (const row of rows as BackupFile["trips"]) await upsertTrip(client, row);
+    await client.query("commit");
+    return rows.length;
+  } catch (err) {
+    await client.query("rollback");
+    if (err instanceof BackupError) throw err;
+    const pg = err as { code?: string; detail?: string };
+    if (pg.code === "23503") throw new BackupError(pg.detail || "O arquivo aponta para um registro que não existe.");
+    if (pg.code === "23505") throw new BackupError(pg.detail || "O arquivo conflita com um valor único já cadastrado, como um e-mail.");
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+function writeSectionMemory(section: ImportSection, rows: never[]) {
+  if (section === "companies") {
+    upsert(memCompanies, (rows as BackupFile["companies"]).map((row) => ({ ...row, phone: textOrNull(row.phone) ?? undefined, createdAt: stamp(row.createdAt) })));
+  }
+  if (section === "drivers") {
+    upsert(memDrivers, (rows as BackupFile["drivers"]).map((row) => ({
+      ...row,
+      phone: textOrNull(row.phone) ?? undefined,
+      license: textOrNull(row.license) ?? undefined,
+      createdAt: stamp(row.createdAt),
+    })));
+  }
+  if (section === "clients") {
+    upsert(memClients, (rows as BackupFile["clients"]).map((row) => ({
+      ...row,
+      phone: textOrNull(row.phone) ?? undefined,
+      address: textOrNull(row.address) ?? undefined,
+      companyId: textOrNull(row.companyId) ?? undefined,
+      createdAt: stamp(row.createdAt),
+    })));
+  }
+  if (section === "vehicles") {
+    upsert(memVehicles, (rows as BackupFile["vehicles"]).map((row) => ({
+      ...row,
+      brand: textOrNull(row.brand) ?? undefined,
+      model: textOrNull(row.model) ?? undefined,
+      color: textOrNull(row.color) ?? undefined,
+      plate: textOrNull(row.plate) ?? undefined,
+      createdAt: stamp(row.createdAt),
+    })));
+  }
+  if (section === "users") {
+    upsert(memUsers, (rows as BackupFile["users"]).map((row) => ({
+      id: row.id,
+      name: row.name,
+      email: row.email.toLowerCase(),
+      passwordHash: row.passwordHash,
+      role: row.role,
+      driverId: textOrNull(row.driverId) ?? undefined,
+      createdAt: stamp(row.createdAt),
+    })));
+  }
+  if (section === "settings") {
+    const row = (rows as BackupFile["settings"][])[0];
+    if (!row) return;
+    Object.assign(memSettings, {
+      ownerCompanyId: textOrNull(row.ownerCompanyId),
+      logoDataUrl: row.logoDataUrl ?? null,
+      useVerticalLogo: row.useVerticalLogo,
+      useLogoColor: row.useLogoColor,
+      enabledModules: row.enabledModules,
+      pdfCompany: textOrNull(row.pdfCompany),
+      pdfEmail: textOrNull(row.pdfEmail),
+      pdfPhone: textOrNull(row.pdfPhone),
+      updatedAt: nowIso(),
+    });
+  }
+  if (section === "subscription") {
+    const row = (rows as BackupFile["subscription"][])[0];
+    if (!row) return;
+    Object.assign(memSubscriptionSettings, {
+      enabled: row.enabled,
+      dueDate: dateOnly(row.dueDate, "assinatura"),
+      warningDays: row.warningDays,
+      graceDays: row.graceDays,
+      monthlyAmount: row.monthlyAmount ?? null,
+      supportMessage: textOrNull(row.supportMessage),
+      updatedAt: nowIso(),
+    });
+  }
+  if (section === "subscriptionPayments") {
+    upsert(memSubscriptionPayments, (rows as BackupFile["subscriptionPayments"]).map((row) => ({
+      ...row,
+      paidAt: stamp(row.paidAt),
+      amount: row.amount ?? null,
+      previousDueDate: dateOnly(row.previousDueDate, "pagamento"),
+      newDueDate: dateOnly(row.newDueDate, "pagamento") || "",
+      notes: textOrNull(row.notes),
+      createdAt: stamp(row.createdAt),
+    })));
+  }
+  if (section === "trips") {
+    upsert(memTrips, (rows as BackupFile["trips"]).map((row) => ({
+      ...row,
+      clientId: textOrNull(row.clientId),
+      vehicleId: textOrNull(row.vehicleId),
+      hourlyStartTime: textOrNull(row.hourlyStartTime) ?? undefined,
+      hourlyEndTime: textOrNull(row.hourlyEndTime) ?? undefined,
+      vehicleType: row.vehicleType ?? null,
+      cnf: textOrNull(row.cnf) ?? undefined,
+      flightNumber: textOrNull(row.flightNumber) ?? undefined,
+      flightDetails: textOrNull(row.flightDetails) ?? undefined,
+      meetGreet: textOrNull(row.meetGreet),
+      clientPhone: textOrNull(row.clientPhone) ?? undefined,
+      stop: textOrNull(row.stop) ?? undefined,
+      driverValue: row.driverValue ?? null,
+      startedAt: row.startedAt ? stamp(row.startedAt) : undefined,
+      finishedAt: row.finishedAt ? stamp(row.finishedAt) : undefined,
+      notes: textOrNull(row.notes) ?? undefined,
+      createdAt: stamp(row.createdAt),
+    })));
   }
 }
 

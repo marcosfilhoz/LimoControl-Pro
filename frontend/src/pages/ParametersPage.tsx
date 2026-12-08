@@ -26,6 +26,46 @@ const moduleOptions = [
   { id: "users", label: "Users" },
 ];
 
+const backupSections = [
+  ["companies", "Empresas"],
+  ["drivers", "Motoristas"],
+  ["vehicles", "Veículos"],
+  ["clients", "Clientes"],
+  ["users", "Usuários"],
+  ["settings", "Configurações"],
+  ["subscription", "Cobrança"],
+  ["subscriptionPayments", "Pagamentos"],
+  ["trips", "Viagens"],
+] as const;
+
+function readBackupFile(text: string) {
+  const trimmed = text.replace(/^\uFEFF/, "").trim();
+  if (!trimmed) throw new Error("O arquivo está vazio.");
+  const jsonText = trimmed.startsWith("LIMOCONTROL_BACKUP_V1")
+    ? trimmed.slice("LIMOCONTROL_BACKUP_V1".length).trim()
+    : trimmed;
+  let data: Record<string, unknown>;
+  try {
+    data = JSON.parse(jsonText);
+  } catch {
+    throw new Error("O arquivo não é um backup de texto válido.");
+  }
+  if (!data || data.version !== 1) throw new Error("O arquivo não é um backup de texto válido.");
+  return data;
+}
+
+function backupSteps(data: Record<string, unknown>) {
+  return backupSections
+    .map(([section, label]) => {
+      if (section === "settings" || section === "subscription") {
+        return { section, label, records: data[section] ? [data[section]] : [] };
+      }
+      const records = data[section];
+      return { section, label, records: Array.isArray(records) ? records : [] };
+    })
+    .filter((step) => step.records.length > 0);
+}
+
 function formatUsDate(value: string | null) {
   if (!value) return "—";
   return new Intl.DateTimeFormat("en-US", {
@@ -56,6 +96,7 @@ export function ParametersPage() {
   const [paymentNotes, setPaymentNotes] = useState("");
   const [exporting, setExporting] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [importProgress, setImportProgress] = useState<{ label: string; completed: number; total: number } | null>(null);
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
 
@@ -187,12 +228,27 @@ export function ParametersPage() {
     setImporting(true);
     setError(null);
     setBackupMessage(null);
+    setImportProgress({ label: "Lendo arquivo", completed: 0, total: 1 });
     try {
       const text = await file.text();
-      const result = await api.settingsImport(text);
-      const imported = result.imported;
+      const backup = readBackupFile(text);
+      const steps = backupSteps(backup);
+      const total = steps.reduce((sum, step) => sum + step.records.length, 0);
+      let completed = 0;
+      setImportProgress({ label: "Iniciando importação", completed: 0, total: Math.max(total, 1) });
+      const counts = { companies: 0, drivers: 0, clients: 0, vehicles: 0, users: 0, trips: 0, subscriptionPayments: 0 };
+      for (const step of steps) {
+        for (let index = 0; index < step.records.length; index += 30) {
+          const records = step.records.slice(index, index + 30);
+          setImportProgress({ label: step.label, completed, total: Math.max(total, 1) });
+          const result = await api.settingsImportSection(step.section, records);
+          completed += result.imported;
+          if (step.section in counts) counts[step.section as keyof typeof counts] += result.imported;
+          setImportProgress({ label: step.label, completed, total: Math.max(total, 1) });
+        }
+      }
       setBackupMessage(
-        `Importado: ${imported.companies} empresas, ${imported.drivers} motoristas, ${imported.clients} clientes, ${imported.vehicles} veículos, ${imported.users} usuários, ${imported.trips} viagens e ${imported.subscriptionPayments} pagamentos.`
+        `Importado: ${counts.companies} empresas, ${counts.drivers} motoristas, ${counts.clients} clientes, ${counts.vehicles} veículos, ${counts.users} usuários, ${counts.trips} viagens e ${counts.subscriptionPayments} pagamentos.`
       );
       const [nextSettings, nextCompanies, billingConfig, billingPayments] = await Promise.all([
         api.settingsGet(),
@@ -215,10 +271,11 @@ export function ParametersPage() {
       setPayments(billingPayments);
       await refreshSubscription();
     } catch (err: any) {
-      const message = err?.body?.error;
+      const message = err?.body?.error || err?.message;
       setError(typeof message === "string" ? message : "Não foi possível importar o arquivo.");
     } finally {
       setImporting(false);
+      setImportProgress(null);
     }
   }
 
@@ -444,6 +501,44 @@ export function ParametersPage() {
         </div>
         {backupMessage ? (
           <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700">{backupMessage}</div>
+        ) : null}
+        {importProgress ? (
+          <div>
+            <div className="mb-1 flex items-center justify-between text-xs text-slate-600">
+              <span>{importProgress.label}</span>
+              <span>
+                {importProgress.total
+                  ? `${Math.min(100, Math.round((importProgress.completed / importProgress.total) * 100))}%`
+                  : "0%"}
+              </span>
+            </div>
+            <div
+              className="h-2 overflow-hidden rounded-full bg-slate-100"
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={
+                importProgress.total
+                  ? Math.min(100, Math.round((importProgress.completed / importProgress.total) * 100))
+                  : 0
+              }
+              aria-label="Progresso da importação"
+            >
+              <div
+                className="h-full rounded-full bg-slate-900 transition-[width] duration-200"
+                style={{
+                  width: `${
+                    importProgress.total
+                      ? Math.min(100, Math.round((importProgress.completed / importProgress.total) * 100))
+                      : 0
+                  }%`,
+                }}
+              />
+            </div>
+            <div className="mt-1 text-xs text-slate-500">
+              {importProgress.completed} de {importProgress.total} registros
+            </div>
+          </div>
         ) : null}
         <div className="flex flex-wrap items-center gap-2">
           <Button onClick={exportData} disabled={exporting || importing}>
