@@ -37,7 +37,7 @@ export type SubscriptionPayment = {
   createdAt: string;
 };
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(path: string, init?: RequestInit, timeoutMs = 15000): Promise<T> {
   if (!API_URL) {
     throw {
       status: 0,
@@ -53,7 +53,6 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (token) headers.Authorization = `Bearer ${token}`;
 
   const controller = new AbortController();
-  const timeoutMs = 15000;
   const t = setTimeout(() => controller.abort(), timeoutMs);
   let res: Response;
   try {
@@ -207,6 +206,19 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(data),
     }),
+  settingsExport: () => request<string>("/settings/export", undefined, 120000),
+  settingsImport: (text: string) =>
+    request<{
+      imported: {
+        companies: number;
+        drivers: number;
+        clients: number;
+        vehicles: number;
+        users: number;
+        trips: number;
+        subscriptionPayments: number;
+      };
+    }>("/settings/import", { method: "POST", body: JSON.stringify({ text }) }, 120000),
 
   tripsList: () =>
     request<

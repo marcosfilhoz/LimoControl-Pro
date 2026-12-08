@@ -1,5 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
+import { BackupError } from "../backup/format";
+import { exportBackupText, importBackupText } from "../backup/dataTransfer";
 import { requireRole } from "../middleware/auth";
 import { store } from "../store/store";
 
@@ -38,6 +40,33 @@ router.put("/", (req, res) => {
     console.error(err);
     res.status(500).json({ error: "Internal server error" });
   });
+  });
+});
+
+router.get("/export", (req, res) => {
+  requireRole("dev")(req, res, () => {
+    (async () => {
+      const text = await exportBackupText();
+      res.setHeader("Content-Type", "text/plain; charset=utf-8");
+      res.send(text);
+    })().catch((err) => {
+      console.error(err);
+      res.status(500).json({ error: "Internal server error" });
+    });
+  });
+});
+
+router.post("/import", (req, res) => {
+  requireRole("dev")(req, res, () => {
+    (async () => {
+      const text = typeof req.body?.text === "string" ? req.body.text : "";
+      const imported = await importBackupText(text);
+      return res.json({ imported });
+    })().catch((err) => {
+      if (err instanceof BackupError) return res.status(err.status).json({ error: err.message });
+      console.error(err);
+      return res.status(500).json({ error: "Internal server error" });
+    });
   });
 });
 

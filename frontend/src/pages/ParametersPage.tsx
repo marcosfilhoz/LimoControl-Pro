@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "../auth/AuthContext";
 import { Button } from "../components/Button";
 import { api, SubscriptionPayment, SubscriptionSettings } from "../lib/api";
@@ -54,6 +54,10 @@ export function ParametersPage() {
   const [paymentAmount, setPaymentAmount] = useState("");
   const [newDueDate, setNewDueDate] = useState("");
   const [paymentNotes, setPaymentNotes] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [backupMessage, setBackupMessage] = useState<string | null>(null);
+  const importInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!isDev) return;
@@ -148,6 +152,73 @@ export function ParametersPage() {
       setError("Could not save settings.");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function exportData() {
+    setExporting(true);
+    setError(null);
+    setBackupMessage(null);
+    try {
+      const text = await api.settingsExport();
+      const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      const stamp = new Date().toISOString().slice(0, 10);
+      link.href = url;
+      link.download = `limocontrol-dados-${stamp}.txt`;
+      link.click();
+      URL.revokeObjectURL(url);
+      setBackupMessage("Arquivo de texto gerado.");
+    } catch {
+      setError("Não foi possível exportar os dados.");
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  async function importData(file?: File | null) {
+    if (!file) return;
+    const confirmed = window.confirm(
+      "Importar este arquivo? Registros com o mesmo id serão atualizados e os que faltam serão criados. Nada é apagado."
+    );
+    if (importInputRef.current) importInputRef.current.value = "";
+    if (!confirmed) return;
+    setImporting(true);
+    setError(null);
+    setBackupMessage(null);
+    try {
+      const text = await file.text();
+      const result = await api.settingsImport(text);
+      const imported = result.imported;
+      setBackupMessage(
+        `Importado: ${imported.companies} empresas, ${imported.drivers} motoristas, ${imported.clients} clientes, ${imported.vehicles} veículos, ${imported.users} usuários, ${imported.trips} viagens e ${imported.subscriptionPayments} pagamentos.`
+      );
+      const [nextSettings, nextCompanies, billingConfig, billingPayments] = await Promise.all([
+        api.settingsGet(),
+        api.companiesList(),
+        api.subscriptionConfig(),
+        api.subscriptionPayments(),
+      ]);
+      setSettings({
+        ownerCompanyId: nextSettings.ownerCompanyId ?? null,
+        logoDataUrl: nextSettings.logoDataUrl ?? null,
+        useVerticalLogo: nextSettings.useVerticalLogo ?? false,
+        useLogoColor: nextSettings.useLogoColor ?? false,
+        enabledModules: nextSettings.enabledModules || [],
+        pdfCompany: nextSettings.pdfCompany ?? null,
+        pdfEmail: nextSettings.pdfEmail ?? null,
+        pdfPhone: nextSettings.pdfPhone ?? null,
+      });
+      setCompanies(nextCompanies.map((item) => ({ id: item.id, name: item.name })));
+      setBilling(billingConfig);
+      setPayments(billingPayments);
+      await refreshSubscription();
+    } catch (err: any) {
+      const message = err?.body?.error;
+      setError(typeof message === "string" ? message : "Não foi possível importar o arquivo.");
+    } finally {
+      setImporting(false);
     }
   }
 
@@ -360,6 +431,38 @@ export function ParametersPage() {
           <Button onClick={save} disabled={saving}>
             {saving ? "Saving..." : "Save settings"}
           </Button>
+        </div>
+      </div>
+
+      <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-4">
+        <div>
+          <div className="text-lg font-semibold text-slate-900">Backup dos dados</div>
+          <div className="mt-1 text-sm text-slate-600">
+            Exporta um arquivo de texto com empresas, motoristas, clientes, veículos, usuários, viagens, configurações e cobrança.
+            O arquivo inclui o hash de senha dos usuários. Importar o mesmo arquivo preenche as tabelas: cria o que falta e atualiza o que já existe com o mesmo id.
+          </div>
+        </div>
+        {backupMessage ? (
+          <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700">{backupMessage}</div>
+        ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button onClick={exportData} disabled={exporting || importing}>
+            {exporting ? "Exportando..." : "Exportar em texto"}
+          </Button>
+          <Button
+            variant="ghost"
+            onClick={() => importInputRef.current?.click()}
+            disabled={exporting || importing}
+          >
+            {importing ? "Importando..." : "Importar arquivo"}
+          </Button>
+          <input
+            ref={importInputRef}
+            type="file"
+            accept=".txt,text/plain,application/json"
+            className="hidden"
+            onChange={(e) => importData(e.target.files?.[0] || null)}
+          />
         </div>
       </div>
 
